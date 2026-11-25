@@ -32,7 +32,4 @@ private:
   unsigned long old_time;
 
   void IRAM_ATTR pulseCounter();
-  void attachPinInt();
-  double getFrequency();
-  double getFlowRate();
 };

@@ -91,13 +91,22 @@ constexpr auto _SS_FLOW2 = 17.95; // Q(L/m)
 */
 constexpr auto _MH01 = 27.50; // Q(L/m)
 
+// Per-unit values come from build flags in platformio.ini.
+// The defaults below are only used if a build doesn't set them.
+#ifndef FLOW_PIN
+#define FLOW_PIN 13
+#endif
+#ifndef FLOW_CAL
+#define FLOW_CAL 27.50 // pulses per (L/min)
+#endif
+
 // Production: dev-kit
 std::vector<flowmeter_cfg_t> FLOW_CFGS{
     {
         .id = "flow",
-        .sensor_pin = 13,
+        .sensor_pin = FLOW_PIN,
         // .calibration_factor = _YFS402B,
-        .calibration_factor = 27.50,
+        .calibration_factor = FLOW_CAL,
         .percent_correction_factor = 1.00,
     },
 };

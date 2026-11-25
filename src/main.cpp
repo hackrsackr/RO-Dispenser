@@ -295,6 +295,11 @@ void handleConfig()
 
 void setup()
 {
+  // Force the relay OFF before anything else runs: serial, Wi-Fi, MQTT,
+  // and sensor setup all come after this.
+  pinMode(RELAY_PIN_1, OUTPUT);
+  digitalWrite(RELAY_PIN_1, LOW);
+
   Serial.begin(115200);
 
   // client.enableDebuggingMessages();
