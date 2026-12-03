@@ -32,4 +32,10 @@ Repeat at least three runs of 1 L or more and average the suggested factors.
 ## Notes
 - Calibration endpoints never touch the relay. The fill still runs through the normal button.
 - If a fill reaches its target during a calibration run, the pulse counter resets and `/cal/stop` refuses the run. Raise the target on `/config` first, or stop with STOP.
-- The DO IT LADY and STOP buttons are not yet protected by the token. Anyone on the LAN can start a fill.
+- DO IT LADY, STOP, target changes, and /Ready and /Not Ready all need the admin token. The dashboard asks for it on each button.
+- /data (dashboard readings) stays open on the LAN. It is read-only.
+
+## MQTT payload
+The publish to `brewcast/history/<unit>` now carries only the RO sensor's ppm:
+
+    {"key": "do_it_lady", "data": {"RO_Water_TDS": {"ppm": 12.3}}}

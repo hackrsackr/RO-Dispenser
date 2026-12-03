@@ -104,6 +104,23 @@ void handleData();
 void handleConfig();
 void handleSetTarget();
 
+// Admin token check for every route that changes state. Sends the error
+// response itself and returns false, so the caller must return right away.
+bool requireToken()
+{
+  if (g_admin_token.length() == 0)
+  {
+    server.send(503, "text/plain", "Admin token not set. Send 'token <value>' over USB serial.");
+    return false;
+  }
+  if (!server.hasArg("token") || server.arg("token") != g_admin_token)
+  {
+    server.send(401, "text/plain", "Wrong or missing token. Go back and try again.");
+    return false;
+  }
+  return true;
+}
+
 // Turn the fill relay on. No HTTP here, so it is safe to call from loop().
 void setRelayOn()
 {
@@ -130,6 +147,7 @@ void setRelayOff()
 // start another fill.
 void activateRelay1()
 {
+  if (!requireToken()) return;
   setRelayOn();
   server.sendHeader("Location", "/");
   server.send(303, "text/plain", "");
@@ -137,6 +155,7 @@ void activateRelay1()
 
 void deactivateRelay1()
 {
+  if (!requireToken()) return;
   setRelayOff();
   server.sendHeader("Location", "/");
   server.send(303, "text/plain", "");
@@ -145,6 +164,7 @@ void deactivateRelay1()
 // Function to handle turning GPIO 27 on
 void lockDispenser()
 {
+  if (!requireToken()) return;
   ready_state = "Not Ready";
   handleRoot();
 }
@@ -152,12 +172,14 @@ void lockDispenser()
 // Function to handle turning GPIO 27 off
 void resetDispenser()
 {
+  if (!requireToken()) return;
   ready_state = "Ready";
   handleRoot();
 }
 
 void handleSetTarget()
 {
+  if (!requireToken()) return;
   if (server.hasArg("target_pulses"))
   {
     int requested = server.arg("target_pulses").toInt();
@@ -189,11 +211,13 @@ void handleRoot()
   {
     html += "<form method=\"POST\" action=\"/Relay/on\" "
             "onsubmit=\"return confirm('Start a fill?');\">"
+            "<input type=\"password\" name=\"token\" placeholder=\"admin token\" required>"
             "<button class=\"btn\" type=\"submit\">DO IT LADY!</button></form>";
   }
   else
   {
     html += "<form method=\"POST\" action=\"/Relay/off\">"
+            "<input type=\"password\" name=\"token\" placeholder=\"admin token\" required>"
             "<button class=\"btn stop\" type=\"submit\">STOP</button></form>";
   }
   html += "</div>";
@@ -280,7 +304,8 @@ void handleData()
 void handleConfig()
 {
   String html = pageStart("RO Dispenser Config");
-  html += "<form method=\"POST\" action=\"/settarget\">";
+  html += "<form method=\"POST\" action=\"/settarget\">"
+          "<input type=\"password\" name=\"token\" placeholder=\"admin token\" required>";
   html += "<div class=\"card\"><label class=\"label\">Target pulses</label>";
   html += "<input type=\"number\" name=\"target_pulses\" value=\"" + String(target_pulses) + "\" min=\"1\" step=\"1\">";
   html += "</div><p><button class=\"btn secondary\" type=\"submit\">Update</button></p></form>";
@@ -392,24 +417,9 @@ FlowMeter *flowMeter()
   return _FLOWMETERS.empty() ? nullptr : _FLOWMETERS[0];
 }
 
-bool calAuthorized()
-{
-  if (g_admin_token.length() == 0)
-  {
-    server.send(503, "application/json", "{\"error\":\"set an admin token over serial first\"}");
-    return false;
-  }
-  if (!server.hasArg("token") || server.arg("token") != g_admin_token)
-  {
-    server.send(401, "application/json", "{\"error\":\"bad token\"}");
-    return false;
-  }
-  return true;
-}
-
 void handleCalStart()
 {
-  if (!calAuthorized()) return;
+  if (!requireToken()) return;
   FlowMeter *f = flowMeter();
   if (!f)
   {
@@ -425,7 +435,7 @@ void handleCalStart()
 
 void handleCalStop()
 {
-  if (!calAuthorized()) return;
+  if (!requireToken()) return;
   if (!cal_run.running)
   {
     server.send(409, "application/json", "{\"error\":\"no run in progress; POST /cal/start first\"}");
@@ -457,7 +467,7 @@ void handleCalStop()
 
 void handleCalLiters()
 {
-  if (!calAuthorized()) return;
+  if (!requireToken()) return;
   if (!cal_run.ready || cal_run.seconds <= 0.0)
   {
     server.send(409, "application/json", "{\"error\":\"no completed run; POST /cal/stop first\"}");
@@ -488,7 +498,7 @@ void handleCalLiters()
 
 void handleCalApply()
 {
-  if (!calAuthorized()) return;
+  if (!requireToken()) return;
   double new_cal = server.arg("value").toDouble();
   FlowMeter *f = flowMeter();
   if (new_cal <= 0.0 || !f)
@@ -505,7 +515,7 @@ void handleCalApply()
 
 void handleCalVoltage()
 {
-  if (!calAuthorized()) return;
+  if (!requireToken()) return;
   static const uint8_t TDS_ADC_PINS[] = {34, 35}; // matches TDS_CFGS in flow_config.h
   String out = "{";
   for (size_t i = 0; i < 2; i++)
@@ -634,11 +644,6 @@ void loop()
   {
     flowmeter->run();
 
-    message["data"][flowmeter->id]["Total_Pulses"] = flowmeter->total_pulse_count;
-    // message["data"][flowmeter->id]["Flow_rate[LPM]"] = flowmeter->flow_rate;
-    // message["data"][flowmeter->id]["Total[L]"] = flowmeter->total_liters;
-    message["data"][flowmeter->id]["Total[mL]"] = flowmeter->total_milliliters;
-
     if (flowmeter->total_pulse_count >= target_pulses)
     {
       setRelayOff();
@@ -678,10 +683,11 @@ void loop()
   for (auto &tdssensor : _TDSSENSORS)
   {
     tdssensor->readTDSSensor();
-    message["data"][tdssensor->id]["ADC"] = tdssensor->adc;
-    message["data"][tdssensor->id]["Voltage"] = tdssensor->voltage;
-    message["data"][tdssensor->id]["EC"] = tdssensor->EC;
-    message["data"][tdssensor->id]["TDS"] = tdssensor->TDS;
+    // MQTT carries only the RO sensor's ppm. The dashboard /data page still has all fields.
+    if (tdssensor->id == "RO_Water_TDS")
+    {
+      message["data"]["RO_Water_TDS"]["ppm"] = tdssensor->TDS;
+    }
   }
 
   // message["data"]["memory"]["Output_memory_size"] = message.memoryUsage();
