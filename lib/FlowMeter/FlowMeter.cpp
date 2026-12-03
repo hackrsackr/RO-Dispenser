@@ -58,3 +58,13 @@ void IRAM_ATTR FlowMeter::pulseCounter()
 {
     pulse_count++;
 }
+
+void FlowMeter::setCalibrationFactor(double factor)
+{
+    calibration_factor = factor;
+}
+
+double FlowMeter::getCalibrationFactor() const
+{
+    return calibration_factor;
+}

@@ -2,12 +2,8 @@
 
 #include "FlowMeter.hpp"
 #include "TDSSensor.hpp"
-#include "secrets.h"
 
 #include <vector>
-
-constexpr auto _SSID = SECRET_SSID;
-constexpr auto _PASS = SECRET_PASS;
 
 constexpr bool _PUBLISHMQTT = true;
 constexpr auto _MQTTHOST = "10.0.0.115";

@@ -22,6 +22,8 @@ public:
   unsigned long total_milliliters;
 
   void run();
+  void setCalibrationFactor(double factor);
+  double getCalibrationFactor() const;
 
 private:
   uint8_t sensor_pin;

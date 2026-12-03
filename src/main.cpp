@@ -15,14 +15,10 @@
 
 #include <FlowMeter.hpp>
 #include <flow_config.h>
-#include <secrets.h>
+#include "settings.h"
 
 std::vector<FlowMeter *> _FLOWMETERS;
 std::vector<TDSSensor *> _TDSSENSORS;
-
-// Replace with your network credentials
-const char *ssid = SECRET_SSID;
-const char *password = SECRET_PASS;
 
 // Assign output variables to GPIO pins
 const int RELAY_PIN_1 = 16;
@@ -100,7 +96,7 @@ String pageEnd()
 
 // Create a web server object
 WebServer server(80);
-EspMQTTClient client(ssid, password, _MQTTHOST, "", "", _CLIENTID, _MQTTPORT);
+EspMQTTClient *client = nullptr; // created in setup() once settings are loaded
 
 void onConnectionEstablished();
 void handleRoot();
@@ -293,6 +289,242 @@ void handleConfig()
   server.send(200, "text/html", html);
 }
 
+// ---- Serial provisioning (USB only; credentials never go over the network) ----
+void printSettings()
+{
+  Serial.printf("wifi ssid set:       %s\n", g_ssid.length() ? "yes" : "no");
+  Serial.printf("mqtt host:           %s\n", g_mqtt_host.length() ? g_mqtt_host.c_str() : _MQTTHOST);
+  Serial.printf("mqtt port:           %u\n", g_mqtt_port ? (unsigned)g_mqtt_port : (unsigned)_MQTTPORT);
+  Serial.printf("admin token set:     %s\n", g_admin_token.length() ? "yes" : "no");
+  Serial.printf("flow calibration:    %s\n", g_flow_cal > 0.0 ? "saved on device" : "build default");
+}
+
+void printSerialHelp()
+{
+  Serial.println("commands:");
+  Serial.println("  show                      current settings (no passwords)");
+  Serial.println("  wifi <ssid> <password>    save Wi-Fi and reboot (ssid cannot contain spaces)");
+  Serial.println("  mqtt <host> <port>        save MQTT broker and reboot");
+  Serial.println("  token <value>             set admin token for /cal/ endpoints (8+ characters)");
+  Serial.println("  reboot");
+}
+
+void handleSerialLine(String line)
+{
+  line.trim();
+  if (line.length() == 0) return;
+
+  if (line == "help")
+  {
+    printSerialHelp();
+  }
+  else if (line == "show")
+  {
+    printSettings();
+  }
+  else if (line.startsWith("wifi "))
+  {
+    String rest = line.substring(5);
+    int sp = rest.indexOf(' ');
+    if (sp <= 0)
+    {
+      Serial.println("usage: wifi <ssid> <password>");
+      return;
+    }
+    settingsSaveWifi(rest.substring(0, sp), rest.substring(sp + 1));
+    Serial.println("Wi-Fi saved. Rebooting to apply.");
+    delay(500);
+    ESP.restart();
+  }
+  else if (line.startsWith("mqtt "))
+  {
+    String rest = line.substring(5);
+    int sp = rest.indexOf(' ');
+    if (sp <= 0)
+    {
+      Serial.println("usage: mqtt <host> <port>");
+      return;
+    }
+    settingsSaveMqtt(rest.substring(0, sp), (uint16_t)rest.substring(sp + 1).toInt());
+    Serial.println("MQTT saved. Rebooting to apply.");
+    delay(500);
+    ESP.restart();
+  }
+  else if (line.startsWith("token "))
+  {
+    String t = line.substring(6);
+    t.trim();
+    if (t.length() < 8)
+    {
+      Serial.println("token must be at least 8 characters.");
+      return;
+    }
+    settingsSaveToken(t);
+    Serial.println("admin token saved.");
+  }
+  else if (line == "reboot")
+  {
+    ESP.restart();
+  }
+  else
+  {
+    Serial.println("unknown command. send 'help'.");
+  }
+}
+
+// ---- Remote calibration (token required; never touches the relay) ----
+// Flow: POST /cal/start, run water with the normal DO IT LADY button, POST /cal/stop,
+// POST /cal/liters with the measured volume, then POST /cal/apply with the new factor.
+
+struct CalRun
+{
+  bool running = false;
+  bool ready = false;
+  uint32_t start_pulses = 0;
+  uint32_t start_ms = 0;
+  uint32_t pulses = 0;
+  double seconds = 0.0;
+};
+CalRun cal_run;
+
+FlowMeter *flowMeter()
+{
+  return _FLOWMETERS.empty() ? nullptr : _FLOWMETERS[0];
+}
+
+bool calAuthorized()
+{
+  if (g_admin_token.length() == 0)
+  {
+    server.send(503, "application/json", "{\"error\":\"set an admin token over serial first\"}");
+    return false;
+  }
+  if (!server.hasArg("token") || server.arg("token") != g_admin_token)
+  {
+    server.send(401, "application/json", "{\"error\":\"bad token\"}");
+    return false;
+  }
+  return true;
+}
+
+void handleCalStart()
+{
+  if (!calAuthorized()) return;
+  FlowMeter *f = flowMeter();
+  if (!f)
+  {
+    server.send(500, "application/json", "{\"error\":\"no flow meter\"}");
+    return;
+  }
+  cal_run.start_pulses = f->total_pulse_count;
+  cal_run.start_ms = millis();
+  cal_run.running = true;
+  cal_run.ready = false;
+  server.send(200, "application/json", "{\"status\":\"running\"}");
+}
+
+void handleCalStop()
+{
+  if (!calAuthorized()) return;
+  if (!cal_run.running)
+  {
+    server.send(409, "application/json", "{\"error\":\"no run in progress; POST /cal/start first\"}");
+    return;
+  }
+  FlowMeter *f = flowMeter();
+  uint32_t now_pulses = f ? f->total_pulse_count : 0;
+  cal_run.running = false;
+
+  // The counter drops back to 0 when a fill reaches its target. If it went
+  // below the start value, this run can't be trusted.
+  if (now_pulses < cal_run.start_pulses)
+  {
+    cal_run.ready = false;
+    server.send(409, "application/json",
+                "{\"error\":\"pulse counter reset during the run (target reached). Raise the target and stop with STOP.\"}");
+    return;
+  }
+
+  cal_run.pulses = now_pulses - cal_run.start_pulses;
+  cal_run.seconds = (millis() - cal_run.start_ms) / 1000.0;
+  cal_run.ready = true;
+
+  char buf[120];
+  snprintf(buf, sizeof(buf), "{\"pulses\":%lu,\"seconds\":%.1f}",
+           (unsigned long)cal_run.pulses, cal_run.seconds);
+  server.send(200, "application/json", buf);
+}
+
+void handleCalLiters()
+{
+  if (!calAuthorized()) return;
+  if (!cal_run.ready || cal_run.seconds <= 0.0)
+  {
+    server.send(409, "application/json", "{\"error\":\"no completed run; POST /cal/stop first\"}");
+    return;
+  }
+  double liters = server.arg("value").toDouble();
+  if (liters <= 0.0)
+  {
+    server.send(400, "application/json", "{\"error\":\"value must be liters greater than 0\"}");
+    return;
+  }
+
+  FlowMeter *f = flowMeter();
+  double current = f ? f->getCalibrationFactor() : 0.0;
+  double ppl = cal_run.pulses / liters;
+  double suggested = ppl / 60.0;                       // firmware: pulses per liter = cal * 60
+  double fw_liters = cal_run.pulses / (current * 60.0);
+  double err_pct = (fw_liters - liters) / liters * 100.0;
+  double lpm = liters / (cal_run.seconds / 60.0);
+
+  char buf[320];
+  snprintf(buf, sizeof(buf),
+           "{\"liters\":%.3f,\"avg_lpm\":%.2f,\"pulses_per_liter\":%.1f,\"suggested_cal\":%.2f,"
+           "\"current_cal\":%.2f,\"firmware_liters\":%.3f,\"error_pct\":%.2f}",
+           liters, lpm, ppl, suggested, current, fw_liters, err_pct);
+  server.send(200, "application/json", buf);
+}
+
+void handleCalApply()
+{
+  if (!calAuthorized()) return;
+  double new_cal = server.arg("value").toDouble();
+  FlowMeter *f = flowMeter();
+  if (new_cal <= 0.0 || !f)
+  {
+    server.send(400, "application/json", "{\"error\":\"value must be a calibration factor greater than 0\"}");
+    return;
+  }
+  f->setCalibrationFactor(new_cal);  // takes effect immediately, no reflash
+  settingsSaveFlowCal(new_cal);      // survives reboot
+  char buf[80];
+  snprintf(buf, sizeof(buf), "{\"calibration\":%.2f,\"saved\":true}", new_cal);
+  server.send(200, "application/json", buf);
+}
+
+void handleCalVoltage()
+{
+  if (!calAuthorized()) return;
+  static const uint8_t TDS_ADC_PINS[] = {34, 35}; // matches TDS_CFGS in flow_config.h
+  String out = "{";
+  for (size_t i = 0; i < 2; i++)
+  {
+    uint32_t sum = 0;
+    for (int s = 0; s < 32; s++)
+    {
+      sum += analogReadMilliVolts(TDS_ADC_PINS[i]);
+      delayMicroseconds(200);
+    }
+    char buf[48];
+    snprintf(buf, sizeof(buf), "%s\"pin%u_mv\":%.1f", i ? "," : "",
+             (unsigned)TDS_ADC_PINS[i], sum / 32.0);
+    out += buf;
+  }
+  out += "}";
+  server.send(200, "application/json", out);
+}
+
 void setup()
 {
   // Force the relay OFF before anything else runs: serial, Wi-Fi, MQTT,
@@ -302,13 +534,18 @@ void setup()
 
   Serial.begin(115200);
 
+  settingsLoad();
   // client.enableDebuggingMessages();
-  client.enableOTA();
 
   for (auto &cfg : FLOW_CFGS)
   {
     FlowMeter *f = new FlowMeter(cfg);
     _FLOWMETERS.push_back(f);
+  }
+
+  if (g_flow_cal > 0.0 && !_FLOWMETERS.empty())
+  {
+    _FLOWMETERS[0]->setCalibrationFactor(g_flow_cal);
   }
 
   for (auto &cfg : TDS_CFGS)
@@ -325,19 +562,40 @@ void setup()
   digitalWrite(RELAY_PIN_1, LOW);
   digitalWrite(LED_PIN, LOW);
 
-  // Connect to Wi-Fi network
-  Serial.print("Connecting to ");
-  Serial.println(ssid);
-  WiFi.begin(ssid, password);
-  while (WiFi.status() != WL_CONNECTED)
+  // Connect to Wi-Fi. Credentials come from flash (set with the serial 'wifi' command).
+  // The wait is bounded so the serial console keeps working when Wi-Fi is down.
+  if (g_ssid.length() == 0)
   {
-    delay(500);
-    Serial.print(".");
+    Serial.println("Not provisioned. Send 'wifi <ssid> <password>' over serial.");
   }
-  Serial.println("");
-  Serial.println("WiFi connected.");
-  Serial.println("IP address: ");
-  Serial.println(WiFi.localIP());
+  else
+  {
+    client = new EspMQTTClient(g_ssid.c_str(), g_pass.c_str(),
+                               g_mqtt_host.length() ? g_mqtt_host.c_str() : _MQTTHOST,
+                               "", "", _CLIENTID,
+                               g_mqtt_port ? g_mqtt_port : _MQTTPORT);
+    client->enableOTA();
+
+    Serial.print("Connecting to ");
+    Serial.println(g_ssid);
+    WiFi.begin(g_ssid.c_str(), g_pass.c_str());
+    uint32_t started = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - started < 15000)
+    {
+      delay(500);
+      Serial.print(".");
+    }
+    Serial.println("");
+    if (WiFi.status() == WL_CONNECTED)
+    {
+      Serial.println("WiFi connected.");
+      Serial.println(WiFi.localIP());
+    }
+    else
+    {
+      Serial.println("WiFi not connected yet; EspMQTTClient keeps retrying.");
+    }
+  }
 
   // Set up the web server to handle different routes
   server.on("/", handleRoot);
@@ -348,6 +606,11 @@ void setup()
   server.on("/Relay/off", HTTP_POST, deactivateRelay1);
   server.on("/Ready", lockDispenser);
   server.on("/Not Ready", resetDispenser);
+  server.on("/cal/start", HTTP_POST, handleCalStart);
+  server.on("/cal/stop", HTTP_POST, handleCalStop);
+  server.on("/cal/liters", HTTP_POST, handleCalLiters);
+  server.on("/cal/apply", HTTP_POST, handleCalApply);
+  server.on("/cal/voltage", HTTP_GET, handleCalVoltage);
   // Start the web server
   server.begin();
   Serial.println("HTTP server started");
@@ -357,7 +620,12 @@ void loop()
 {
   // Handle incoming client requests
   server.handleClient();
-  client.loop();
+  if (client) client->loop();
+
+  if (Serial.available())
+  {
+    handleSerialLine(Serial.readStringUntil('\n'));
+  }
 
   DynamicJsonDocument message(1024);
   message["key"] = _CLIENTID;
@@ -428,7 +696,7 @@ void loop()
     lastPublish = millis();
     String payload;
     serializeJson(message, payload);
-    client.publish(_PUBTOPIC, payload); // returns false if MQTT is down; retried next interval
+    if (client) client->publish(_PUBTOPIC, payload); // returns false if MQTT is down; retried next interval
   }
 
   delay(1000);
