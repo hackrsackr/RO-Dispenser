@@ -110,12 +110,12 @@ std::vector<flowmeter_cfg_t> FLOW_CFGS{
 std::vector<tds_sensor_cfg_t> TDS_CFGS{
     {
         .id = "RO_Water_TDS",
-        .sensor_pin = 34,
-        .tds_factor = .82,
+        .sensor_pin = 33,
+        .tds_factor = .50,
     },
     {
         .id = "City_Water_TDS",
         .sensor_pin = 35,
-        .tds_factor = .54,
+        .tds_factor = .50,
     },
 };
