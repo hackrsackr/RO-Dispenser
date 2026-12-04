@@ -18,6 +18,7 @@ public:
   std::string id;
   unsigned int total_pulse_count;
   double flow_rate;
+  volatile uint32_t raw_edges; // every interrupt; never reset
   double total_liters;
   unsigned long total_milliliters;
 

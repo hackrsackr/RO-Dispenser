@@ -12,6 +12,7 @@ FlowMeter::FlowMeter(flowmeter_cfg_t cfg)
     percent_correction_factor = cfg.percent_correction_factor;
 
     pulse_count = 0;
+    raw_edges = 0;
     frequency = 0.0;
     flow_rate = 0.0;
     total_liters = 0.0;
@@ -57,6 +58,7 @@ void FlowMeter::run()
 void IRAM_ATTR FlowMeter::pulseCounter()
 {
     pulse_count++;
+    raw_edges++;
 }
 
 void FlowMeter::setCalibrationFactor(double factor)

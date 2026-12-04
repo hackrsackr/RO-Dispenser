@@ -279,6 +279,7 @@ void handleData()
   {
     FlowMeter *f = _FLOWMETERS[0];
     doc["pulses"] = f->total_pulse_count;
+    doc["raw_edges"] = f->raw_edges;
     doc["ml"] = f->total_milliliters;
     doc["lpm"] = f->flow_rate;
   }
@@ -717,13 +718,14 @@ void loop()
   {
     lastStatus = millis();
     FlowMeter *f = flowMeter();
-    Serial.printf("t=%lus relay=%s pulses=%lu ml=%lu lpm=%.2f target=%d",
+    Serial.printf("t=%lus relay=%s pulses=%lu ml=%lu lpm=%.2f target=%d raw=%lu",
                   (unsigned long)(millis() / 1000),
                   relay_state.c_str(),
                   f ? (unsigned long)f->total_pulse_count : 0UL,
                   f ? (unsigned long)f->total_milliliters : 0UL,
                   f ? f->flow_rate : 0.0,
-                  target_pulses);
+                  target_pulses,
+                  f ? (unsigned long)f->raw_edges : 0UL);
     for (auto &t : _TDSSENSORS)
     {
       Serial.printf(" %s=%.0fppm", t->id.c_str(), t->TDS);
