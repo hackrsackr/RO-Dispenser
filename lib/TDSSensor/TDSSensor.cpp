@@ -15,17 +15,32 @@ TDSSensor::~TDSSensor()
 
 void TDSSensor::readTDSSensor()
 {
-    static unsigned long tdsTimer = millis();
-
-    // if (millis() - tdsTimer > 40U)
-    if (tdsTimer)
-    { // Sample every 40ms
-        // tdsTimer = millis();
-
-        // Read incoming water TDS sensor
-        adc = analogRead(sensor_pin);
-        voltage = adc * reference_voltage / 4096.0;
-        EC = 133.42 * voltage * voltage * voltage - 255.86 * voltage * voltage + 857.39 * voltage;
-        TDS = EC * tds_factor;
+    // Average factory-calibrated millivolt readings. analogRead() counts are
+    // not linear on the ESP32, so they can't be turned into volts directly.
+    const int N = 30;
+    uint32_t sum_mv = 0;
+    for (int i = 0; i < N; i++)
+    {
+        sum_mv += analogReadMilliVolts(sensor_pin);
+        delayMicroseconds(200);
     }
+    voltage = (sum_mv / (float)N) / 1000.0f; // volts at the pin
+    adc = analogRead(sensor_pin);            // raw counts, for diagnostics only
+
+    // Nothing driving the pin: report "no reading", not 0 ppm.
+    if (voltage < 0.05f)
+    {
+        valid = false;
+        EC = 0.0f;
+        TDS = 0.0f;
+        return;
+    }
+
+    valid = true;
+    // EC polynomial for the module's 0 to 2.3 V output, in uS/cm at 25 C.
+    EC = 133.42f * voltage * voltage * voltage
+       - 255.86f * voltage * voltage
+       + 857.39f * voltage;
+    if (EC < 0.0f) EC = 0.0f;
+    TDS = EC * tds_factor;
 }

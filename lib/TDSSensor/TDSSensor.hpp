@@ -22,12 +22,10 @@ public:
   float EC;
   float voltage;
   uint16_t adc;
+  bool valid = false; // false when nothing is driving the pin
 
   void readTDSSensor();
 
 private:
   uint8_t sensor_pin;
-  // ESP32 ADC full scale is about 3.3 V. Using 5.0 V scaled every reading
-  // about 1.5x too high. Tds factors must be recalibrated after this change.
-  float reference_voltage = 3.3;
 };

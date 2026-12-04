@@ -290,6 +290,7 @@ void handleData()
     JsonObject o = tds.createNestedObject();
     o["id"] = t->id.c_str();
     o["tds"] = t->TDS;
+    o["valid"] = t->valid;
     o["ec"] = t->EC;
     o["voltage"] = t->voltage;
     o["adc"] = t->adc;
@@ -708,7 +709,10 @@ void loop()
     // MQTT carries only the RO sensor's ppm. The dashboard /data page still has all fields.
     if (tdssensor->id == "RO_Water_TDS")
     {
-      message["data"]["RO_Water_TDS"]["ppm"] = tdssensor->TDS;
+      if (tdssensor->valid)
+        message["data"]["RO_Water_TDS"]["ppm"] = tdssensor->TDS;
+      else
+        message["data"]["RO_Water_TDS"]["ppm"] = nullptr;
     }
   }
 
