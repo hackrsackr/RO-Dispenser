@@ -576,6 +576,7 @@ void setup()
   // The wait is bounded so the serial console keeps working when Wi-Fi is down.
   if (g_ssid.length() == 0)
   {
+    WiFi.mode(WIFI_STA);
     Serial.println("Not provisioned. Send 'wifi <ssid> <password>' over serial.");
   }
   else
