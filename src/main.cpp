@@ -322,6 +322,7 @@ void printSettings()
   Serial.printf("mqtt port:           %u\n", g_mqtt_port ? (unsigned)g_mqtt_port : (unsigned)_MQTTPORT);
   Serial.printf("admin token set:     %s\n", g_admin_token.length() ? "yes" : "no");
   Serial.printf("flow calibration:    %s\n", g_flow_cal > 0.0 ? "saved on device" : "build default");
+  Serial.printf("stall timeout:       %lu s (0 = off)\n", (unsigned long)(g_stall_ms / 1000UL));
 }
 
 void printSerialHelp()
@@ -331,6 +332,7 @@ void printSerialHelp()
   Serial.println("  wifi <ssid> <password>    save Wi-Fi and reboot (ssid cannot contain spaces)");
   Serial.println("  mqtt <host> <port>        save MQTT broker and reboot");
   Serial.println("  token <value>             set admin token for /cal/ endpoints (8+ characters)");
+  Serial.println("  stall <seconds>           no-flow shutoff; 0 turns it off (max fill time stays on)");
   Serial.println("  reboot");
 }
 
@@ -386,6 +388,12 @@ void handleSerialLine(String line)
     }
     settingsSaveToken(t);
     Serial.println("admin token saved.");
+  }
+  else if (line.startsWith("stall "))
+  {
+    uint32_t seconds = (uint32_t)line.substring(6).toInt();
+    settingsSaveStall(seconds * 1000UL);
+    Serial.printf("stall timeout set to %lu s (0 = off)\n", (unsigned long)seconds);
   }
   else if (line == "reboot")
   {
@@ -669,7 +677,7 @@ void loop()
       }
     }
 
-    if (now - last_pulse_at > STALL_TIMEOUT_MS)
+    if (g_stall_ms > 0 && now - last_pulse_at > g_stall_ms)
     {
       fill_fault = "no flow (stalled)";
       setRelayOff();
