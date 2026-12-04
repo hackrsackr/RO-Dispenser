@@ -6,7 +6,7 @@
 #include <vector>
 
 constexpr bool _PUBLISHMQTT = true;
-constexpr auto _MQTTHOST = "10.0.0.115";
+constexpr auto _MQTTHOST = "10.0.0.101";
 constexpr auto _MQTTPORT = 1883;
 // Unit identity: set per environment in platformio.ini (-DUNIT_ID="...")
 #ifndef UNIT_ID
