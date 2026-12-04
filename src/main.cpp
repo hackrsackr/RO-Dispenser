@@ -711,6 +711,26 @@ void loop()
     }
   }
 
+  // One status line per second on USB serial. MQTT is unchanged.
+  static uint32_t lastStatus = 0;
+  if (millis() - lastStatus >= 1000)
+  {
+    lastStatus = millis();
+    FlowMeter *f = flowMeter();
+    Serial.printf("t=%lus relay=%s pulses=%lu ml=%lu lpm=%.2f target=%d",
+                  (unsigned long)(millis() / 1000),
+                  relay_state.c_str(),
+                  f ? (unsigned long)f->total_pulse_count : 0UL,
+                  f ? (unsigned long)f->total_milliliters : 0UL,
+                  f ? f->flow_rate : 0.0,
+                  target_pulses);
+    for (auto &t : _TDSSENSORS)
+    {
+      Serial.printf(" %s=%.0fppm", t->id.c_str(), t->TDS);
+    }
+    Serial.println();
+  }
+
   // message["data"]["memory"]["Output_memory_size"] = message.memoryUsage();
 
   serializeJsonPretty(message["data"], Serial);
