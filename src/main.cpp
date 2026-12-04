@@ -543,6 +543,17 @@ void handleCalVoltage()
   server.send(200, "application/json", out);
 }
 
+// Set the no-flow timeout remotely. 0 turns the check off; max fill time stays on.
+void handleCalStall()
+{
+  if (!requireToken()) return;
+  uint32_t seconds = (uint32_t)server.arg("seconds").toInt();
+  settingsSaveStall(seconds * 1000UL);
+  char buf[80];
+  snprintf(buf, sizeof(buf), "{\"stall_s\":%lu}", (unsigned long)seconds);
+  server.send(200, "application/json", buf);
+}
+
 void setup()
 {
   // Force the relay OFF before anything else runs: serial, Wi-Fi, MQTT,
@@ -630,6 +641,7 @@ void setup()
   server.on("/cal/liters", HTTP_POST, handleCalLiters);
   server.on("/cal/apply", HTTP_POST, handleCalApply);
   server.on("/cal/voltage", HTTP_GET, handleCalVoltage);
+  server.on("/cal/stall", HTTP_POST, handleCalStall);
   // Start the web server
   server.begin();
   Serial.println("HTTP server started");
