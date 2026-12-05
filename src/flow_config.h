@@ -9,7 +9,7 @@
 // constexpr auto _PASS = SECRET_PASS;
 
 constexpr bool _PUBLISHMQTT = true;
-constexpr auto _MQTTHOST = "10.0.0.115";
+constexpr auto _MQTTHOST = "10.0.0.101";
 constexpr auto _MQTTPORT = 1883;
 // Unit identity: set per environment in platformio.ini (-DUNIT_ID="...")
 #ifndef UNIT_ID
@@ -113,12 +113,12 @@ std::vector<flowmeter_cfg_t> FLOW_CFGS{
 std::vector<tds_sensor_cfg_t> TDS_CFGS{
     {
         .id = "RO_Water_TDS",
-        .sensor_pin = 34,
-        .tds_factor = .82,
+        .sensor_pin = 33,
+        .tds_factor = .50,
     },
     {
         .id = "City_Water_TDS",
         .sensor_pin = 35,
-        .tds_factor = .54,
+        .tds_factor = .50,
     },
 };
